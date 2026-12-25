@@ -70,7 +70,7 @@ struct ContentView: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack {
-                // 1. Adjustable Background Screenshot
+                // 1. True edge-to-edge Background Screenshot
                 backgroundImage
                     .resizable()
                     .scaledToFill()
@@ -79,7 +79,6 @@ struct ContentView: View {
                     .brightness(wallpaperBrightness)
                     .frame(width: proxy.size.width, height: proxy.size.height)
                     .clipped()
-                    .ignoresSafeArea()
 
                 // 2. Date header & resizable glass clock (with optional drag-to-scrub minutes)
                 LockScreenClockOverlay(
@@ -172,6 +171,7 @@ struct ContentView: View {
                 .ignoresSafeArea()
             }
         }
+        .ignoresSafeArea()
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
         .onAppear {
