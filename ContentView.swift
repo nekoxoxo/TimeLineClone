@@ -28,6 +28,7 @@ struct ContentView: View {
     // Clock appearance (tuned for iPhone 13 Pro)
     @AppStorage("clockSize") private var clockSize: Double = 98.0
     @AppStorage("clockTopOffset") private var clockTopOffset: Double = 104.0
+    @AppStorage("dateSize") private var dateSize: Double = 19.0
     @AppStorage("dateOffsetX") private var dateOffsetX: Double = 0.0
     @AppStorage("dateOffsetY") private var dateOffsetY: Double = 0.0
     @AppStorage("useGlassEffect") private var useGlassEffect: Bool = true
@@ -87,6 +88,7 @@ struct ContentView: View {
                     date: displayedDate,
                     use24HourFormat: use24HourFormat,
                     topOffset: clockTopOffset,
+                    dateSize: dateSize,
                     dateOffsetX: dateOffsetX,
                     dateOffsetY: dateOffsetY,
                     clockSize: clockSize,
@@ -190,6 +192,7 @@ struct ContentView: View {
                 use24HourFormat: $use24HourFormat,
                 clockSize: $clockSize,
                 clockTopOffset: $clockTopOffset,
+                dateSize: $dateSize,
                 dateOffsetX: $dateOffsetX,
                 dateOffsetY: $dateOffsetY,
                 useGlassEffect: $useGlassEffect,
@@ -209,6 +212,7 @@ struct ContentView: View {
                     showSettings = false
                 },
                 onResetDateAlignment: {
+                    dateSize = 19.0
                     dateOffsetX = 0.0
                     dateOffsetY = 0.0
                 },
@@ -348,6 +352,7 @@ struct LockScreenClockOverlay: View {
     let date: Date
     let use24HourFormat: Bool
     var topOffset: CGFloat = 104
+    var dateSize: CGFloat = 19
     var dateOffsetX: CGFloat = 0
     var dateOffsetY: CGFloat = 0
     var clockSize: CGFloat = 98
@@ -375,7 +380,7 @@ struct LockScreenClockOverlay: View {
     var body: some View {
         VStack(spacing: 2) {
             Text(dateText)
-                .font(.system(size: 19, weight: .semibold, design: .rounded))
+                .font(.system(size: dateSize, weight: .semibold, design: .rounded))
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.white.opacity(0.92))
                 .shadow(color: .black.opacity(0.24), radius: 3, y: 1)
@@ -445,6 +450,7 @@ struct SettingsSheet: View {
     @Binding var use24HourFormat: Bool
     @Binding var clockSize: Double
     @Binding var clockTopOffset: Double
+    @Binding var dateSize: Double
     @Binding var dateOffsetX: Double
     @Binding var dateOffsetY: Double
     @Binding var useGlassEffect: Bool
@@ -485,6 +491,10 @@ struct SettingsSheet: View {
                     VStack(alignment: .leading) {
                         Text("Top Position: \(Int(clockTopOffset)) pt")
                         Slider(value: $clockTopOffset, in: 60...200, step: 2)
+                    }
+                    VStack(alignment: .leading) {
+                        Text("Date Size: \(Int(dateSize)) pt")
+                        Slider(value: $dateSize, in: 12...36, step: 1)
                     }
                     VStack(alignment: .leading) {
                         Text("Date X Offset: \(Int(dateOffsetX)) pt")
