@@ -25,6 +25,19 @@ struct ContentView: View {
     @AppStorage("speedPresetRaw") private var speedPresetRaw: String = SpeedPreset.dramatic.rawValue
     @AppStorage("use24HourFormat") private var use24HourFormat: Bool = false
 
+    // Clock appearance (tuned for iPhone 13 Pro)
+    @AppStorage("clockSize") private var clockSize: Double = 98.0
+    @AppStorage("clockTopOffset") private var clockTopOffset: Double = 104.0
+    @AppStorage("useGlassEffect") private var useGlassEffect: Bool = true
+    @AppStorage("glassOpacity") private var glassOpacity: Double = 0.72
+    @AppStorage("enableMinuteDrag") private var enableMinuteDrag: Bool = true
+
+    // Wallpaper adjustment controls
+    @AppStorage("wallpaperScale") private var wallpaperScale: Double = 1.0
+    @AppStorage("wallpaperOffsetX") private var wallpaperOffsetX: Double = 0.0
+    @AppStorage("wallpaperOffsetY") private var wallpaperOffsetY: Double = 0.0
+    @AppStorage("wallpaperBrightness") private var wallpaperBrightness: Double = 0.0
+
     // Live state
     @State private var displayedDate = Date()
     @State private var isArmed = false
@@ -34,6 +47,11 @@ struct ContentView: View {
     @State private var showDebugGrid = false
     @State private var inputBuffer = ""
     @State private var elapsedSinceLastStep: TimeInterval = 0
+
+    // Drag gesture state for minutes
+    @State private var isDraggingMinutes = false
+    @State private var dragStartDate: Date? = nil
+    @State private var lastDragMinutesDelta: Int = 0
 
     // High-frequency tick timer for smooth ease-out pacing
     private let timer = Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()
@@ -52,16 +70,56 @@ struct ContentView: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack {
-                // 1. Background screenshot
+                // 1. Adjustable Background Screenshot
                 backgroundImage
                     .resizable()
                     .scaledToFill()
+                    .scaleEffect(wallpaperScale)
+                    .offset(x: wallpaperOffsetX, y: wallpaperOffsetY)
+                    .brightness(wallpaperBrightness)
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .clipped()
                     .ignoresSafeArea()
 
-                // 2. Date header & fake clock (reads live Date when idle)
+                // 2. Date header & resizable glass clock (with optional drag-to-scrub minutes)
                 LockScreenClockOverlay(
                     date: displayedDate,
-                    use24HourFormat: use24HourFormat
+                    use24HourFormat: use24HourFormat,
+                    topOffset: clockTopOffset,
+                    clockSize: clockSize,
+                    useGlassEffect: useGlassEffect,
+                    glassOpacity: glassOpacity
+                )
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 8)
+                        .onChanged { value in
+                            guard enableMinuteDrag, !isRewinding, !isWaitingToStart else { return }
+                            if !isDraggingMinutes {
+                                isDraggingMinutes = true
+                                dragStartDate = displayedDate
+                                lastDragMinutesDelta = 0
+                            }
+                            let deltaMinutes = Int((value.translation.width / 12.0).rounded())
+                            if deltaMinutes != lastDragMinutesDelta, let base = dragStartDate {
+                                lastDragMinutesDelta = deltaMinutes
+                                let updated = Calendar.current.date(byAdding: .minute, value: deltaMinutes, to: base) ?? base
+                                displayedDate = updated
+                                let offsetFromNow = Int((updated.timeIntervalSince(Date()) / 60.0).rounded())
+                                if offsetFromNow > 0 {
+                                    minutesAhead = min(180, offsetFromNow)
+                                    isArmed = true
+                                } else {
+                                    isArmed = false
+                                }
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            }
+                        }
+                        .onEnded { _ in
+                            isDraggingMinutes = false
+                            dragStartDate = nil
+                            lastDragMinutesDelta = 0
+                        }
                 )
 
                 // 3. Secret long-press zone in top-left corner to open Controls
@@ -126,6 +184,15 @@ struct ContentView: View {
                 startDelaySeconds: $startDelaySeconds,
                 speedPresetRaw: $speedPresetRaw,
                 use24HourFormat: $use24HourFormat,
+                clockSize: $clockSize,
+                clockTopOffset: $clockTopOffset,
+                useGlassEffect: $useGlassEffect,
+                glassOpacity: $glassOpacity,
+                enableMinuteDrag: $enableMinuteDrag,
+                wallpaperScale: $wallpaperScale,
+                wallpaperOffsetX: $wallpaperOffsetX,
+                wallpaperOffsetY: $wallpaperOffsetY,
+                wallpaperBrightness: $wallpaperBrightness,
                 showDebugGrid: $showDebugGrid,
                 onArmNow: {
                     armClockAhead(minutes: minutesAhead)
@@ -134,6 +201,12 @@ struct ContentView: View {
                 onResetNow: {
                     resetToLiveTime()
                     showSettings = false
+                },
+                onResetWallpaper: {
+                    wallpaperScale = 1.0
+                    wallpaperOffsetX = 0.0
+                    wallpaperOffsetY = 0.0
+                    wallpaperBrightness = 0.0
                 }
             )
             .preferredColorScheme(.dark)
@@ -141,8 +214,8 @@ struct ContentView: View {
         .onReceive(timer) { _ in
             let now = Date()
 
-            // When idle (not armed, waiting, or rewinding), stay synced to real time
-            if !isArmed && !isWaitingToStart && !isRewinding {
+            // When idle (not armed, waiting, rewinding, or dragging), stay synced to real time
+            if !isArmed && !isWaitingToStart && !isRewinding && !isDraggingMinutes {
                 displayedDate = now
                 return
             }
@@ -170,7 +243,6 @@ struct ContentView: View {
 
     private func currentStepInterval(remainingMinutes: Int) -> TimeInterval {
         let base = speedPreset.baseInterval
-        // Dramatic ease-out over the final minutes
         if remainingMinutes <= 1 { return base * 3.0 }
         if remainingMinutes <= 3 { return base * 2.1 }
         if remainingMinutes <= 6 { return base * 1.45 }
@@ -234,7 +306,6 @@ struct ContentView: View {
     }
 
     private func handleKeyPress(_ key: KeypadKey) {
-        // If already armed, any digit or GO tap starts the 5-second countdown to rewind
         if isArmed && !isWaitingToStart && !isRewinding {
             if case .clear = key {
                 resetToLiveTime()
@@ -266,8 +337,10 @@ struct ContentView: View {
 struct LockScreenClockOverlay: View {
     let date: Date
     let use24HourFormat: Bool
-    var topOffset: CGFloat = 96
-    var clockSize: CGFloat = 84
+    var topOffset: CGFloat = 104
+    var clockSize: CGFloat = 98
+    var useGlassEffect: Bool = true
+    var glassOpacity: Double = 0.72
 
     private var dateText: String {
         let formatter = DateFormatter()
@@ -286,20 +359,58 @@ struct LockScreenClockOverlay: View {
     var body: some View {
         VStack(spacing: 2) {
             Text(dateText)
-                .font(.system(size: 17, weight: .semibold))
+                .font(.system(size: 19, weight: .semibold, design: .rounded))
                 .foregroundStyle(.white.opacity(0.92))
-                .shadow(color: .black.opacity(0.22), radius: 3, y: 1)
+                .shadow(color: .black.opacity(0.24), radius: 3, y: 1)
 
-            Text(timeText)
-                .font(.system(size: clockSize, weight: .semibold))
-                .monospacedDigit()
-                .tracking(-1.5)
-                .foregroundStyle(.white.opacity(0.94))
-                .shadow(color: .black.opacity(0.18), radius: 8, y: 2)
+            ZStack {
+                if useGlassEffect {
+                    // Outer soft glass glow & depth shadow
+                    Text(timeText)
+                        .font(.system(size: clockSize, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .tracking(-2.0)
+                        .foregroundStyle(Color.white.opacity(glassOpacity * 0.25))
+                        .blur(radius: 4)
+                        .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
+
+                    // Translucent liquid-glass fill gradient
+                    Text(timeText)
+                        .font(.system(size: clockSize, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .tracking(-2.0)
+                        .foregroundStyle(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(min(1.0, glassOpacity + 0.22)),
+                                    Color.white.opacity(glassOpacity * 0.65),
+                                    Color.white.opacity(glassOpacity * 0.85)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .blendMode(.plusLighter)
+
+                    // Crisp subtle frosted top-edge highlight
+                    Text(timeText)
+                        .font(.system(size: clockSize, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .tracking(-2.0)
+                        .foregroundStyle(Color.white.opacity(0.28))
+                        .shadow(color: .white.opacity(0.45), radius: 0.8, y: -0.8)
+                } else {
+                    Text(timeText)
+                        .font(.system(size: clockSize, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .tracking(-2.0)
+                        .foregroundStyle(.white.opacity(0.95))
+                        .shadow(color: .black.opacity(0.18), radius: 8, y: 2)
+                }
+            }
         }
         .padding(.top, topOffset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .allowsHitTesting(false)
     }
 }
 
@@ -308,15 +419,26 @@ struct SettingsSheet: View {
     @Binding var startDelaySeconds: Double
     @Binding var speedPresetRaw: String
     @Binding var use24HourFormat: Bool
+    @Binding var clockSize: Double
+    @Binding var clockTopOffset: Double
+    @Binding var useGlassEffect: Bool
+    @Binding var glassOpacity: Double
+    @Binding var enableMinuteDrag: Bool
+    @Binding var wallpaperScale: Double
+    @Binding var wallpaperOffsetX: Double
+    @Binding var wallpaperOffsetY: Double
+    @Binding var wallpaperBrightness: Double
     @Binding var showDebugGrid: Bool
     let onArmNow: () -> Void
     let onResetNow: () -> Void
+    let onResetWallpaper: () -> Void
 
     var body: some View {
         NavigationView {
             Form {
                 Section(header: Text("Time Travel Setup")) {
                     Stepper("Minutes Ahead: \(minutesAhead) min", value: $minutesAhead, in: 1...180)
+                    Toggle("Drag Clock to Adjust Minutes", isOn: $enableMinuteDrag)
                     VStack(alignment: .leading) {
                         Text("Delay After Tap: \(Int(startDelaySeconds)) sec")
                         Slider(value: $startDelaySeconds, in: 0...15, step: 1)
@@ -328,9 +450,46 @@ struct SettingsSheet: View {
                     }
                 }
 
-                Section(header: Text("Display & Calibration")) {
+                Section(header: Text("Clock Size & Glass Style")) {
+                    VStack(alignment: .leading) {
+                        Text("Clock Size: \(Int(clockSize)) pt")
+                        Slider(value: $clockSize, in: 70...150, step: 1)
+                    }
+                    VStack(alignment: .leading) {
+                        Text("Top Position: \(Int(clockTopOffset)) pt")
+                        Slider(value: $clockTopOffset, in: 60...200, step: 2)
+                    }
+                    Toggle("Glass Effect", isOn: $useGlassEffect)
+                    if useGlassEffect {
+                        VStack(alignment: .leading) {
+                            Text("Glass Density: \(Int(glassOpacity * 100))%")
+                            Slider(value: $glassOpacity, in: 0.25...1.0, step: 0.05)
+                        }
+                    }
                     Toggle("24-Hour Format", isOn: $use24HourFormat)
                     Toggle("Show Debug Keypad Grid", isOn: $showDebugGrid)
+                }
+
+                Section(header: Text("Wallpaper Adjustment")) {
+                    VStack(alignment: .leading) {
+                        Text("Zoom: \(Int(wallpaperScale * 100))%")
+                        Slider(value: $wallpaperScale, in: 0.8...1.8, step: 0.02)
+                    }
+                    VStack(alignment: .leading) {
+                        Text("Horizontal Shift (X): \(Int(wallpaperOffsetX)) pt")
+                        Slider(value: $wallpaperOffsetX, in: -120...120, step: 1)
+                    }
+                    VStack(alignment: .leading) {
+                        Text("Vertical Shift (Y): \(Int(wallpaperOffsetY)) pt")
+                        Slider(value: $wallpaperOffsetY, in: -180...180, step: 1)
+                    }
+                    VStack(alignment: .leading) {
+                        Text("Brightness: \(String(format: "%.2f", wallpaperBrightness))")
+                        Slider(value: $wallpaperBrightness, in: -0.4...0.4, step: 0.02)
+                    }
+                    Button("Reset Wallpaper Position") {
+                        onResetWallpaper()
+                    }
                 }
 
                 Section {
