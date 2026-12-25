@@ -28,6 +28,8 @@ struct ContentView: View {
     // Clock appearance (tuned for iPhone 13 Pro)
     @AppStorage("clockSize") private var clockSize: Double = 98.0
     @AppStorage("clockTopOffset") private var clockTopOffset: Double = 104.0
+    @AppStorage("dateOffsetX") private var dateOffsetX: Double = 0.0
+    @AppStorage("dateOffsetY") private var dateOffsetY: Double = 0.0
     @AppStorage("useGlassEffect") private var useGlassEffect: Bool = true
     @AppStorage("glassOpacity") private var glassOpacity: Double = 0.72
     @AppStorage("enableMinuteDrag") private var enableMinuteDrag: Bool = true
@@ -85,6 +87,8 @@ struct ContentView: View {
                     date: displayedDate,
                     use24HourFormat: use24HourFormat,
                     topOffset: clockTopOffset,
+                    dateOffsetX: dateOffsetX,
+                    dateOffsetY: dateOffsetY,
                     clockSize: clockSize,
                     useGlassEffect: useGlassEffect,
                     glassOpacity: glassOpacity
@@ -186,6 +190,8 @@ struct ContentView: View {
                 use24HourFormat: $use24HourFormat,
                 clockSize: $clockSize,
                 clockTopOffset: $clockTopOffset,
+                dateOffsetX: $dateOffsetX,
+                dateOffsetY: $dateOffsetY,
                 useGlassEffect: $useGlassEffect,
                 glassOpacity: $glassOpacity,
                 enableMinuteDrag: $enableMinuteDrag,
@@ -201,6 +207,10 @@ struct ContentView: View {
                 onResetNow: {
                     resetToLiveTime()
                     showSettings = false
+                },
+                onResetDateAlignment: {
+                    dateOffsetX = 0.0
+                    dateOffsetY = 0.0
                 },
                 onResetWallpaper: {
                     wallpaperScale = 1.0
@@ -338,6 +348,8 @@ struct LockScreenClockOverlay: View {
     let date: Date
     let use24HourFormat: Bool
     var topOffset: CGFloat = 104
+    var dateOffsetX: CGFloat = 0
+    var dateOffsetY: CGFloat = 0
     var clockSize: CGFloat = 98
     var useGlassEffect: Bool = true
     var glassOpacity: Double = 0.72
@@ -356,29 +368,27 @@ struct LockScreenClockOverlay: View {
         return formatter.string(from: date)
     }
 
+    private var clockFont: Font {
+        .system(size: clockSize, weight: .semibold, design: .rounded)
+    }
+
     var body: some View {
         VStack(spacing: 2) {
             Text(dateText)
                 .font(.system(size: 19, weight: .semibold, design: .rounded))
+                .multilineTextAlignment(.center)
                 .foregroundStyle(.white.opacity(0.92))
                 .shadow(color: .black.opacity(0.24), radius: 3, y: 1)
+                .offset(x: dateOffsetX, y: dateOffsetY)
+                .frame(maxWidth: .infinity, alignment: .center)
 
-            ZStack {
+            Group {
                 if useGlassEffect {
-                    // Outer soft glass glow & depth shadow
                     Text(timeText)
-                        .font(.system(size: clockSize, weight: .semibold, design: .rounded))
+                        .font(clockFont)
                         .monospacedDigit()
                         .tracking(-2.0)
-                        .foregroundStyle(Color.white.opacity(glassOpacity * 0.25))
-                        .blur(radius: 4)
-                        .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
-
-                    // Translucent liquid-glass fill gradient
-                    Text(timeText)
-                        .font(.system(size: clockSize, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .tracking(-2.0)
+                        .multilineTextAlignment(.center)
                         .foregroundStyle(
                             LinearGradient(
                                 colors: [
@@ -391,23 +401,37 @@ struct LockScreenClockOverlay: View {
                             )
                         )
                         .blendMode(.plusLighter)
-
-                    // Crisp subtle frosted top-edge highlight
-                    Text(timeText)
-                        .font(.system(size: clockSize, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .tracking(-2.0)
-                        .foregroundStyle(Color.white.opacity(0.28))
-                        .shadow(color: .white.opacity(0.45), radius: 0.8, y: -0.8)
+                        .background(
+                            Text(timeText)
+                                .font(clockFont)
+                                .monospacedDigit()
+                                .tracking(-2.0)
+                                .multilineTextAlignment(.center)
+                                .foregroundStyle(Color.white.opacity(glassOpacity * 0.25))
+                                .blur(radius: 4)
+                                .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
+                        )
+                        .overlay(
+                            Text(timeText)
+                                .font(clockFont)
+                                .monospacedDigit()
+                                .tracking(-2.0)
+                                .multilineTextAlignment(.center)
+                                .foregroundStyle(Color.white.opacity(0.28))
+                                .shadow(color: .white.opacity(0.45), radius: 0.8, y: -0.8)
+                                .allowsHitTesting(false)
+                        )
                 } else {
                     Text(timeText)
-                        .font(.system(size: clockSize, weight: .semibold, design: .rounded))
+                        .font(clockFont)
                         .monospacedDigit()
                         .tracking(-2.0)
+                        .multilineTextAlignment(.center)
                         .foregroundStyle(.white.opacity(0.95))
                         .shadow(color: .black.opacity(0.18), radius: 8, y: 2)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .center)
         }
         .padding(.top, topOffset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -421,6 +445,8 @@ struct SettingsSheet: View {
     @Binding var use24HourFormat: Bool
     @Binding var clockSize: Double
     @Binding var clockTopOffset: Double
+    @Binding var dateOffsetX: Double
+    @Binding var dateOffsetY: Double
     @Binding var useGlassEffect: Bool
     @Binding var glassOpacity: Double
     @Binding var enableMinuteDrag: Bool
@@ -431,6 +457,7 @@ struct SettingsSheet: View {
     @Binding var showDebugGrid: Bool
     let onArmNow: () -> Void
     let onResetNow: () -> Void
+    let onResetDateAlignment: () -> Void
     let onResetWallpaper: () -> Void
 
     var body: some View {
@@ -458,6 +485,17 @@ struct SettingsSheet: View {
                     VStack(alignment: .leading) {
                         Text("Top Position: \(Int(clockTopOffset)) pt")
                         Slider(value: $clockTopOffset, in: 60...200, step: 2)
+                    }
+                    VStack(alignment: .leading) {
+                        Text("Date X Offset: \(Int(dateOffsetX)) pt")
+                        Slider(value: $dateOffsetX, in: -60...60, step: 1)
+                    }
+                    VStack(alignment: .leading) {
+                        Text("Date Y Offset: \(Int(dateOffsetY)) pt")
+                        Slider(value: $dateOffsetY, in: -60...60, step: 1)
+                    }
+                    Button("Reset Date Alignment") {
+                        onResetDateAlignment()
                     }
                     Toggle("Glass Effect", isOn: $useGlassEffect)
                     if useGlassEffect {
